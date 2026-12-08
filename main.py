@@ -28,7 +28,7 @@ WORKERS = 8
 
 def main():
     print("=" * 60)
-    print(" IMA 知识库下载器 (Python CLI)  v1.0.8 原件直下")
+    print(" IMA 知识库下载器 (Python CLI)  v1.0.10 原件直下")
     print("=" * 60)
 
     if not SHARE_ID.strip() or SHARE_ID.startswith("请填写"):

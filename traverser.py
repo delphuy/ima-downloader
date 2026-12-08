@@ -15,6 +15,86 @@ from downloader import (
     resolve_item_download,
 )
 from models import KnowledgeFile
+from collections import namedtuple
+
+# v1.0.9: 第一层条目（供「解析链接」勾选窗口使用）
+# v1.0.10: 新增 id 字段，树状勾选窗口用 folder_id 做稳定键（同名目录不再联动误伤）
+#   name       原始名（folder_info.name / item.title，未清洗，与下载过滤键一致）
+#   is_folder  是否文件夹
+#   file_count folder_info.file_number（服务端不报则为空串）
+#   id         文件夹的 folder_id；文件为空串（文件的勾选键仍用原始 title）
+RootEntry = namedtuple("RootEntry", ["name", "is_folder", "file_count", "id"], defaults=[""])
+
+
+def _entry_from_item(item) -> RootEntry:
+    """从 get_share_info 条目构建 RootEntry（list_root_entries / list_folder_entries 共用）。"""
+    if item.folder_info:
+        return RootEntry(
+            name=item.folder_info.name,
+            is_folder=True,
+            file_count=str(item.folder_info.file_number or ""),
+            id=item.folder_info.folder_id or "",
+        )
+    return RootEntry(name=item.title, is_folder=False, file_count="", id="")
+
+
+def _list_entries(
+    api: ImaApiService,
+    share_id: str,
+    folder_id: str,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> Tuple[str, List[RootEntry]]:
+    """
+    v1.0.10: 按 folder_id 分页列出某层条目（不递归），根层/子层共用。
+    返回 (root_name, entries)；root_name 取首个响应的 current_path[0].name，
+    子层调用时同样返回分享库根名（调用方按需忽略）。
+    """
+    entries: List[RootEntry] = []
+    cursor = ""
+    root_name = ""
+    while True:
+        if cancel_check and cancel_check():
+            break
+        resp = api.get_share_info(share_id=share_id, limit=20, cursor=cursor, folder_id=folder_id)
+        if resp.code != 0:
+            raise RuntimeError("获取目录失败")
+        if not root_name and resp.current_path:
+            root_name = resp.current_path[0].name
+        for item in resp.knowledge_list:
+            entries.append(_entry_from_item(item))
+        if resp.is_end or not resp.next_cursor:
+            break
+        cursor = resp.next_cursor
+        time.sleep(0.3)  # 与 collect_all_files 保持同一礼貌延时
+    return root_name, entries
+
+
+def list_root_entries(
+    api: ImaApiService,
+    share_id: str,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> Tuple[str, List[RootEntry]]:
+    """
+    v1.0.9: 只列分享库第一层的文件/文件夹（不递归），供 GUI 勾选窗口使用。
+    返回:
+        (root_name, [RootEntry(name, is_folder, file_count, id), ...])
+    root_name 取原始名，仅用于窗口标题展示；本地根目录名仍由 collect_all_files 清洗生成。
+    """
+    return _list_entries(api, share_id, "", cancel_check)
+
+
+def list_folder_entries(
+    api: ImaApiService,
+    share_id: str,
+    folder_id: str,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> List[RootEntry]:
+    """
+    v1.0.10: 列出某子文件夹下一层的文件/文件夹（不递归），供树状勾选窗口
+    展开目录时懒加载使用。folder_id 为空串时行为等同 list_root_entries 的条目部分。
+    """
+    _, entries = _list_entries(api, share_id, folder_id, cancel_check)
+    return entries
 
 
 def collect_all_files(
@@ -22,12 +102,18 @@ def collect_all_files(
     share_id: str,
     on_folder: Optional[Callable[[Path, str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
+    selection: Optional[dict] = None,
 ) -> Tuple[str, List[KnowledgeFile]]:
     """
     递归收集分享下的所有可下载文件，并构建正确的相对路径（不含根文件夹名）。
     返回:
         (root_name, [KnowledgeFile, ...])
     root_name 来自 current_path[0].name（用于创建本地根目录）
+    selection: v1.0.10 可选——嵌套勾选字典（GUI 树状勾选窗口产出）：
+        {键: True | 子字典}
+        - 文件夹键 = folder_id，文件键 = 原始 title（与 _recurse_collect 逐层过滤对齐）
+        - True = 该节点整枝下载；dict = 只下载其中勾选的子节点（每层递归再过滤）
+        - None = 全量收集（CLI 旧行为不变）
     """
     # 获取根目录名称
     resp = api.get_share_info(share_id=share_id, limit=20, cursor="", folder_id="")
@@ -45,6 +131,7 @@ def collect_all_files(
         files=files,
         on_folder=on_folder,
         cancel_check=cancel_check,
+        selection=selection,
     )
     return root_name, files
 
@@ -57,6 +144,7 @@ def _recurse_collect(
     files: List[KnowledgeFile],
     on_folder: Optional[Callable[[Path, str], None]],
     cancel_check: Optional[Callable[[], bool]],
+    selection: Optional[dict] = None,
 ) -> None:
     """内部递归实现：按 folder_id 分页获取，构建 rel_path。"""
     cursor = ""
@@ -78,6 +166,22 @@ def _recurse_collect(
             if cancel_check and cancel_check():
                 return
 
+            # v1.0.10: 树状勾选——逐层过滤。文件夹键=folder_id，文件键=原始 title。
+            #   键不在 selection 内 → 整枝跳过；True → 整枝下载；dict → 只下其勾选子节点。
+            #   空键（无 title 的文件）绕过过滤，保持 v1.0.9 根层旧行为。
+            sub_selection = None
+            if selection is not None:
+                if item.folder_info:
+                    key = item.folder_info.folder_id or ""
+                else:
+                    key = item.title or ""
+                if key:
+                    node = selection.get(key)
+                    if node is None:
+                        continue
+                    if node is not True:
+                        sub_selection = node
+
             if item.folder_info:
                 # 子文件夹：用 name 构建路径并递归
                 folder_name = sanitize_name(item.folder_info.name)
@@ -92,6 +196,7 @@ def _recurse_collect(
                     files=files,
                     on_folder=on_folder,
                     cancel_check=cancel_check,
+                    selection=sub_selection,
                 )
             else:
                 # 文件：附加当前相对路径（使用 build_safe_filename 确保带扩展名）

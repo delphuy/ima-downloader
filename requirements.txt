@@ -5,3 +5,7 @@ requests>=2.28.0
 #   pypdf        — 下载完成后逐份 PDF 页数校验
 cryptography>=3.4.0
 pypdf>=3.0.0
+
+# v1.0.9 二维码内嵌主窗口依赖：
+#   Pillow — 解码二维码图片（微信接口实测返回 JPEG，Tk 8.6 原生 PhotoImage 不支持 JPEG）
+Pillow>=9.0.0
