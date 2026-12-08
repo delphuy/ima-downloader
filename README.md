@@ -1,117 +1,118 @@
-# IMA Knowledge Base Downloader v1.0.8
+# IMA 知识库下载器 v1.0.10
 
-A desktop tool: paste an IMA Knowledge Base share link → log in with a WeChat QR scan → download **every file as its full original** (PDF / Word / images), each byte-verified and page-counted. No ima client, no OpenAPI credentials — just double-click `start.bat`.
-
-> **[中文版使用说明，请点击这里](./README_zh.md)**
+图形界面工具：粘贴 IMA 知识库分享链接 → 微信扫码登录 → 勾选要下载的文件夹/文件 → 下载**文件原件**（PDF / Word / 图片），逐个字节校验 + 页数核对。无需 ima 客户端、无需 OpenAPI 凭证，双击 `start.bat` 即可运行。
 
 ---
 
-## What's different in v1.0.8
+## 与旧版本的根本不同（v1.0.8 起）
 
-Older versions (v1.0.4 – v1.0.7) worked around server restrictions: OpenAPI credentials only worked for bases you created, anonymous mode only got first-page preview images, and the harvest channel depended on signatures left behind by the ima desktop client. **v1.0.8 takes a different route**: it replicates the ima web login (WeChat QR) and then mints per-item **original-file** URLs through the same encrypted-envelope protocol the web client uses — no previews, no desktop client, no credential pasting.
+旧版本（v1.0.4 – v1.0.7）绕着服务端限制打转：OpenAPI 凭证只对「创建者」的库有效，匿名模式只能拿首页预览图，收割通道依赖本机 ima 客户端的残留签名。**v1.0.8 换了路线**：直接复刻 ima 网页端登录（微信扫码），拿到合法登录票据后，用与网页端一致的加密信封协议逐条签发**原件**下载地址——不再有预览图、不再需要客户端、不再需要任何凭证粘贴。
 
-- 📱 **WeChat QR login**: one click, one scan; the token auto-renews, rescan only when it expires
-- 📋 Paste a share link — `share_id` extracted automatically
-- 📁 Recursive traversal; the output folder mirrors the knowledge base exactly
-- ⬇️ **Originals only**: complete PDFs (not cover images), complete .docx files, original image bytes
-- 🔬 **Verify on download**: every finished file is byte-compared against the server-reported size; PDFs parsed with `pypdf` for page counts, Word files checked as containers, images checked by magic bytes
-- 📄 A per-file verify report lands next to the download (`_v108_原件校验报告.json`), and every run ends with `originals N · skipped M · failed 0 · PDF pages P · X MB`
-- 🔄 Incremental: existing verified files are skipped automatically
-- ⚡ Multi-threaded (8 workers by default, toggleable)
-- 🌙 Dark theme, bilingual UI (中/EN)
+- 📱 **微信扫码登录**：点一下「扫码登录」，微信扫一下即可；票据自动续期，过期才需重扫
+- 📋 粘贴分享链接，`share_id` 自动提取
+- 📁 「解析链接」列出第一层文件夹/文件供勾选（默认全选），勾选项内递归遍历，目录结构与知识库完全一致
+- ⬇️ **只下原件**：PDF 是完整 PDF（不是首页截图），Word 是完整 docx，图片是原始字节
+- 🔬 **下载即校验**：每个文件下载完成立即逐字节比对服务端登记大小；PDF 用 pypdf 解析页数、Word 校验容器、图片校验魔数
+- 📄 校验报告自动落盘（`_v108_原件校验报告.json`），收尾打印「原件 N 份 · PDF 合计 P 页 · 共 X MB」
+- 🔄 增量下载：已存在且校验通过的文件自动跳过
+- ⚡ 多线程下载（默认 8 线程，可关）
+- 🌙 暗色主题，中英双语界面
 
 ---
 
-## Quick Start
+## 快速开始
 
-### 1. Install Python
+### 1. 安装 Python
 
-Requires **Python 3.8+** — check **`Add Python to PATH`** during install (<https://www.python.org/downloads/>).
+需要 **Python 3.8+**（<https://www.python.org/downloads/>）。推荐安装时勾选 **`Add Python to PATH`**；忘了勾也不要紧，`start.bat` 会自动改用系统 py 启动器，两者都不可用时才会提示重新安装。
 
-### 2. Launch
+### 2. 启动
 
-**Windows:** double-click **`start.bat`** (first run auto-installs `requests` / `cryptography` / `pypdf`).
+**Windows：** 双击 **`start.bat`** 就行——程序自动检查依赖（`requests` / `cryptography` / `pypdf` / `Pillow`），缺什么自动装什么，装完自动启动图形界面。
 
-**macOS / Linux:**
+**macOS / Linux：**
 
 ```bash
-pip install requests cryptography pypdf
+pip install requests cryptography pypdf Pillow
 python gui.py
 ```
 
-### 3. Use
+### 3. 使用
 
-1. Open the IMA knowledge base → **Share → Copy Link**
-2. Double-click `start.bat`, paste the link into the input box
-3. First time: click **"📱 QR Login"** — the QR image opens automatically; scan it with WeChat and confirm on your phone (the session is saved locally to `ima_session.json`; you rarely need to scan again)
-4. Click **"▶ Start Download"**
+1. 打开 IMA 知识库 → **分享 → 复制链接**
+2. 双击 `start.bat`，把链接**粘贴**到输入框
+3. 第一次使用点 **「📱 扫码登录」**——二维码直接显示在主窗口，微信扫一下、手机上点确认（登录态保存在本地 `ima_session.json`，之后一般不用再扫）
+4. 点 **「▶ 解析链接」**，在弹窗中勾选要下载的第一层文件夹/文件（默认全选）
+5. 点弹窗里的 **「✅ 开始下载」**，只下载勾选中的内容
 
-The finish line reads: `originals N · skipped M · failed 0 · PDF pages P · X MB`, plus a per-file verify report.
-
----
-
-## How it works (v1.0.8)
-
-1. **QR login**: the exact WeChat OAuth flow of ima.qq.com (qrconnect → long-poll → `auth_login/login`), yielding an IMA-TOKEN (2 h validity, auto-renewed)
-2. **Traversal**: `knowledge_share_get/get_share_info` walks every folder and collects all `media_id`s
-3. **Minting**: the `file_manager/get_media` encrypted-envelope protocol (AES-128-GCM body + RSA-OAEP key wrap) exchanges each `media_id` for a signed direct URL to the original
-4. **Download + verify**: concurrent download into a folder named after the knowledge base; per-file byte comparison + format parsing (pypdf pages / Office container / image magic)
-
-> The session ticket is stored in plaintext at `ima_session.json` next to the tool — local only, **do not share it**.
+收尾会显示：`原件 N 份 · 已存在跳过 M 份 · 失败 0 份 · PDF 合计 P 页 · 共 X MB`，并写一份逐文件校验报告。
 
 ---
 
-## FAQ
+## 工作原理（v1.0.8）
 
-**Q: Why the QR scan? Can I skip it?**
-A: No — the server only signs original-file URLs for logged-in users (anonymous requests get first-page previews; that was the whole v1.0.7-era problem). After one scan the token auto-renews, so rescans are rare.
+1. **扫码登录**：与 ima.qq.com 网页端完全一致的微信 OAuth 流程（qrconnect → 长轮询 → `auth_login/login`），拿到 IMA-TOKEN（2 小时有效，自动续期）
+2. **遍历**：`knowledge_share_get/get_share_info` 递归翻页，收齐全部条目与 `media_id`
+3. **签发**：`file_manager/get_media` 加密信封协议（AES-128-GCM 请求体 + RSA-OAEP 包裹密钥），逐条换取带签名的原件直链
+4. **下载 + 校验**：并发下载到与知识库同名的目录；每个文件字节比对 + 格式解析（pypdf 页数 / Office 容器 / 图片魔数）
 
-**Q: It says "please log in first" / my login expired.**
-A: Click "📱 QR Login" and scan once more. Already-downloaded files won't be touched.
-
-**Q: A run was interrupted — will it re-download everything?**
-A: No. Files that exist with the right size are skipped (and re-verified in place); only missing ones are fetched.
-
-**Q: A file failed. Now what?**
-A: The log shows the reason; just run again. Failures are pinned at the top of the verify report.
-
-**Q: "Cannot extract share_id"?**
-A: Paste the entire share text IMA gives you — the ID is extracted automatically.
-
-**Q: Where is the verify report?**
-A: `_v108_原件校验报告.json` inside the knowledge-base folder — per-file bytes, pages, and verdicts.
+> 会话票据明文保存在工具目录 `ima_session.json`，仅本机可见，**勿外传**。
 
 ---
 
-## Project Structure
+## 常见问题
+
+**Q：为什么要扫码？不扫行不行？**
+A：不扫不行——服务端只对登录用户签发原件地址（匿名只能拿首页预览图，这是 v1.0.7 时代的老问题）。扫一次之后票据自动续期，通常很久才需要再扫。
+
+**Q：提示「请先扫码登录」/ 登录过期了怎么办？**
+A：点「📱 扫码登录」重新扫一次即可，已下载的文件不会重复下载。
+
+**Q：下载到一半中断了，重跑会全部重来吗？**
+A：不会。已存在且大小一致的文件自动跳过（跳过时也会就地复检），只补缺失的部分。
+
+**Q：某个文件失败了怎么办？**
+A：日志会显示失败原因，直接重跑一次即可；校验报告里失败项置顶。
+
+**Q：「无法提取 share_id」？**
+A：把 IMA 复制的**整段**分享文字直接粘贴，程序会自动提取，不用手动裁。
+
+**Q：校验报告在哪里？**
+A：知识库目录下 `_v108_原件校验报告.json`，包含每个文件的字节数、页数与校验结论。
+
+---
+
+## 目录结构
 
 ```
 .
-├── gui.py             # GUI entry (v1.0.8 QR login + originals pipeline)
-├── ima_auth.py        # WeChat QR login / token auto-renewal
-├── original_minter.py # Encrypted-envelope minting + download + verification
-├── traverser.py       # Recursive share traversal
-├── downloader.py      # File download engine (used by the pipeline)
-├── models.py          # Data models
-├── api_service.py     # IMA share API
-├── main.py            # CLI entry (optional)
-├── requirements.txt   # requests / cryptography / pypdf
-├── start.bat          # Launcher
-└── README.md          # This file
+├── gui.py             # GUI 主程序（v1.0.8 扫码登录 + 原件管线）
+├── ima_auth.py        # 微信扫码登录 / 票据自动续期
+├── original_minter.py # 加密信封协议：签发原件直链 + 下载 + 校验
+├── traverser.py       # 分享库递归遍历
+├── downloader.py      # 文件下载引擎（遍历-下载管线依赖）
+├── models.py          # 数据模型
+├── api_service.py     # IMA 分享 API
+├── main.py            # CLI 入口（可选）
+├── requirements.txt   # requests / cryptography / pypdf / Pillow
+├── start.bat          # 一键启动
+└── README.md          # 本文件
 ```
 
-> `sync_manager.py` / `client_harvest.py` / `probe_openapi.py` are leftovers from the old channels and have been removed from the repo in v1.0.8; `downloader.py` remains a dependency of the traversal-download pipeline.
+> `sync_manager.py` / `client_harvest.py` / `probe_openapi.py` 为旧版本通道遗留，v1.0.8 起已从仓库移除；`downloader.py` 仍为遍历-下载管线所依赖。
 
 ---
 
-## Version history (one-liners)
+## 版本历史（一句话版）
 
-- **v1.0.8**: QR login + encrypted-envelope originals, full byte/page verification (current)
-- v1.0.7: ima desktop-client signature harvest channel
-- v1.0.6: byte-verify on completion
-- v1.0.4–v1.0.5: OpenAPI credential dual-engine + anonymous fallback chain
-- v1.0.3 and earlier: anonymous direct download (dead after the server policy change)
+- **v1.0.10**：树状勾选窗口（只下勾中范围）+ 一键更新修复 + start.bat 新机容错（当前）
+- **v1.0.9**：扫码二维码内嵌主窗口，不再另存图片文件（新增 Pillow 依赖）
+- **v1.0.8**：扫码登录 + 加密信封直取原件，全量字节/页数校验
+- v1.0.7：ima 客户端本地签名收割通道
+- v1.0.6：下载完成即字节校验
+- v1.0.4–v1.0.5：OpenAPI 凭证双引擎 + 匿名回退链
+- v1.0.3 及更早：匿名直下（服务端策略调整后已失效）
 
 ---
 
-*Python port of [itscj1014/ima-download](https://github.com/itscj1014/ima-download) (original Java version)*
+*Python 重写版，基于 [itscj1014/ima-download](https://github.com/itscj1014/ima-download)（Java 原版）*
